@@ -12,8 +12,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 24.22.1
-      - key: RS_CROSS_SITE
-        value: "1"
+      # The Vercel frontend proxies /api same-origin, so the session cookie
+      # stays SameSite=Lax. Set RS_CROSS_SITE=1 only for a direct client.
       - key: RS_ALLOWED_ORIGINS
         value: "*"
       # Signs the 60 s WebSocket tickets. Render generates it on first deploy;
