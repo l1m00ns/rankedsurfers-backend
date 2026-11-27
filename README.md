@@ -85,6 +85,18 @@ is only needed for a direct cross-origin client.
 - WebSockets are opened directly on Render (Vercel does not relay `Upgrade`); the page
   gets a 60 s ticket from `GET /api/ws-ticket` and appends `?ticket=...`.
 
+## Keep the free Render service awake
+
+Render free web services spin down after 15 minutes without traffic, and the next request
+pays a 30–60 s cold start. `.github/workflows/keep-render-awake.yml` runs every 5 minutes
+(GitHub's minimum schedule) and calls `GET /healthz`; it is independent of the frontend and
+needs no secret. Trigger it once from **Actions → Keep Render awake → Run workflow** after
+the first push to `main`, so the schedule is registered immediately.
+
+Scheduled workflows run only on the default branch, can be delayed a few minutes under
+GitHub load, and are paused after 60 days of repository inactivity. The 5-minute interval
+leaves margin below Render's 15-minute idle timer.
+
 ## Local run
 
 ```bash

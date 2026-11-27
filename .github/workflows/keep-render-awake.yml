@@ -1,0 +1,39 @@
+name: Keep Render awake
+
+# Render free web services sleep after 15 minutes without traffic. A ping every
+# 5 minutes (GitHub's minimum schedule) keeps the backend warm around the clock.
+# Scheduled workflows run from the default branch (`main`) only.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-render-awake
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /healthz
+        env:
+          HEALTH_URL: https://rankedsurfers-backend.onrender.com/healthz
+        run: |
+          for attempt in 1 2 3; do
+            code=$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 60 "$HEALTH_URL" || true)
+            echo "attempt $attempt: HTTP $code"
+            cat /tmp/health.json 2>/dev/null || true
+            echo
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Render did not answer 200 after three attempts." >&2
+          exit 1
