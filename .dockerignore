@@ -1,0 +1,7 @@
+node_modules
+.local-data
+.git
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+npm-debug.log

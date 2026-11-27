@@ -1,0 +1,95 @@
+# Reverse Surfers — backend
+
+Authoritative multiplayer service for the Reverse Surfers web client: queue, 1v1 series,
+rounds, telemetry, Elo, replays, friends/challenges, custom rooms, WebRTC voice signalling
+and the local SFX library. No runtime dependencies; SQLite comes from `node:sqlite`.
+
+The frontend lives in **`rankedsurfers-games`** and is deployed on Vercel. This service is
+deployed on Render.
+
+## Deploy on Render
+
+### Blueprint (recommended)
+
+1. Push this repository to GitHub.
+2. In Render: **New → Blueprint**, pick the repo, apply `render.yaml`.
+3. Set `RS_PUBLIC_ORIGIN` to the Vercel URL (e.g. `https://rankedsurfers-games.vercel.app`)
+   when Render asks for the value marked `sync: false`.
+4. After the first deploy, copy the service URL (`https://rankedsurfers-backend.onrender.com`
+   unless it was taken) and set `RS_API_BASE` to it in Vercel.
+
+### Manual web service
+
+- Runtime: **Node**
+- Build command: `npm ci --omit=dev`
+- Start command: `node server.mjs`
+- Health check path: `/healthz`
+- Node version: **24.20.0** (`NODE_VERSION` or `.node-version`)
+
+The service reads `PORT` from Render automatically and listens on `0.0.0.0`.
+
+## Environment
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8123` | HTTP port (Render sets it). |
+| `HOST` | `0.0.0.0` | Bind address. |
+| `RS_CROSS_SITE` | off | `1` for Vercel: session cookie becomes `SameSite=None; Secure` and CORS credentials are allowed. |
+| `RS_ALLOWED_ORIGINS` | `*` | Comma-separated allowlist (`https://game.example.com,*.vercel.app`). `*` reflects any origin, which keeps Vercel previews working. |
+| `RS_PUBLIC_ORIGIN` | empty | Frontend URL, shown on `GET /`. |
+| `RS_DATA_DIR` | `./.local-data` | Folder for the SQLite file. Point it at a mounted disk for persistence. |
+| `RS_DB` | `$RS_DATA_DIR/reverse-surfers.sqlite` | Exact database path. |
+| `RS_WAV_DIR` | `./wav` | Root folder served by `GET /sfx/*`. |
+| `RS_SITE` | `./site` | Optional static copy of the frontend (not present in this repo). |
+| `RS_COOKIE_SECURE` | follows `RS_CROSS_SITE` | Force `Secure` on the session cookie. |
+| `RS_BOT_FILL_MS` | `8000` | Delay before an unfilled queue gets a bot. |
+
+### Persistence
+
+Free Render web services have an ephemeral disk: accounts, matches and replays reset on
+deploy/restart. For durable data use a plan with disks, mount one (e.g. `/var/data`) and set
+`RS_DATA_DIR=/var/data`. The commented block in `render.yaml` shows the exact configuration.
+
+## API surface
+
+- `GET /healthz` — liveness probe.
+- `POST /api/auth/register`, `/api/auth/login`, `/api/auth/logout` — HttpOnly session cookie `rs_session`.
+- `GET /api/me`, `/api/profile`, `/api/config`, `/api/online`, `/api/season`.
+- `POST /api/queue`, `GET /api/queue`, `DELETE /api/queue` — ranked queue (bot fallback).
+- `POST /api/matches/:id/ready|claim|finish|forfeit|mode-vote|telemetry|chat`.
+- `GET|POST /api/custom*`, `/api/friends*`, `/api/challenges*`, `/api/trades*`.
+- `GET /api/ghosts`, `GET /api/shared-replays/:code`, `POST /api/matches/:id/replay-share`.
+- `POST /api/cheats` and `GET /api/cheats/state` — local cheat menu actions.
+- `GET /sfx/*.wav` — 187-file SFX library with `Range` support.
+- `GET /ws` — lobby socket; `GET /match-ws/:id` — room socket (RFC 6455, cookie-authenticated).
+
+Protocol identifiers used by the Unity build are unchanged: `storm-20261117`,
+`rs-20261117`, header `X-Ranked-Release`, cookie `rs_session`.
+
+## Split-origin behaviour
+
+With `RS_CROSS_SITE=1`:
+
+- `OPTIONS` preflights answer `204` with `Access-Control-Allow-Origin` echoed,
+  `Access-Control-Allow-Credentials: true`, and the `X-Ranked-Release` / `X-Ranked-Shop`
+  headers allowed.
+- Every API, `/sfx` and `/healthz` response carries
+  `Cross-Origin-Resource-Policy: cross-origin` so the Unity page can keep
+  `Cross-Origin-Embedder-Policy: require-corp`.
+- The session cookie is `SameSite=None; Secure`. Browsers that block third-party cookies
+  (Safari ITP, Firefox strict) require both apps on the same registrable domain, e.g.
+  `game.example.com` (Vercel) + `api.example.com` (Render); the cookie is then first-party
+  and everything works unchanged.
+
+## Local run
+
+```bash
+npm ci
+npm start                 # http://localhost:8123 (API only; GET / returns service info)
+RS_CROSS_SITE=1 RS_DB=/tmp/rs.sqlite npm start
+```
+
+## Licence
+
+Archive/reconstruction project. Game assets and the original game belong to their authors.
+Do not redistribute publicly without permission.

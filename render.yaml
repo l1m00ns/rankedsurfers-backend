@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: rankedsurfers-backend
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.mjs
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 24.20.0
+      - key: RS_CROSS_SITE
+        value: "1"
+      - key: RS_ALLOWED_ORIGINS
+        value: "*"
+      # Set this to the Vercel production URL once the frontend is deployed.
+      - key: RS_PUBLIC_ORIGIN
+        sync: false
+      # ---- Persistent SQLite (paid Render plan) -----------------------------
+      # Free web services have an ephemeral disk: accounts and matches are lost
+      # on every deploy/restart. On a plan that supports disks, uncomment the
+      # block below and set RS_DATA_DIR to the mount path.
+      # disk:
+      #   name: rankedsurfers-data
+      #   mountPath: /var/data
+      #   sizeGB: 1
+      # - key: RS_DATA_DIR
+      #   value: /var/data
