@@ -11,7 +11,7 @@ services:
     autoDeploy: true
     envVars:
       - key: NODE_VERSION
-        value: 24.20.0
+        value: 24.22.1
       - key: RS_CROSS_SITE
         value: "1"
       - key: RS_ALLOWED_ORIGINS

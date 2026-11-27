@@ -24,7 +24,7 @@ deployed on Render.
 - Build command: `npm ci --omit=dev`
 - Start command: `node server.mjs`
 - Health check path: `/healthz`
-- Node version: **24.20.0** (`NODE_VERSION` or `.node-version`)
+- Node version: **24.22.1** (`NODE_VERSION` or `.node-version`)
 
 The service reads `PORT` from Render automatically and listens on `0.0.0.0`.
 

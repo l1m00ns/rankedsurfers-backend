@@ -11,7 +11,7 @@
     "check": "node --check server.mjs && node --check src/app.mjs && node --check src/http.mjs && node --check src/realtime.mjs && node --check src/match-service.mjs && node --check src/store.mjs"
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": "24.x"
   },
   "license": "UNLICENSED"
 }
