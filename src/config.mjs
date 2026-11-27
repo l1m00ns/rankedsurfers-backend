@@ -33,7 +33,6 @@ export const COUNTDOWN_MS = 10_000;
 export const LOAD_MS = 60_000;
 export const ROUND_HARD_MS = 180_000;
 export const DISCONNECT_MS = 45_000;
-export const BOT_FILL_MS = Number(process.env.RS_BOT_FILL_MS || 8_000);
 
 export function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -61,7 +60,6 @@ export const SEASON = readJson(path.join(ROOT, 'fixtures/season.json'), {
 });
 export const LEADERBOARD = readJson(path.join(ROOT, 'fixtures/leaderboard.json'), { players: [] });
 export const SUPPORT_LEADERBOARD = readJson(path.join(ROOT, 'fixtures/support_leaderboard.json'), { players: [] });
-export const ONLINE_SNAPSHOT = readJson(path.join(ROOT, 'fixtures/online.json'), { players: 0 });
 
 export const ITEMS = {
   back: ['cape', 'eclipse', 'portal', 'night-black', 'night-white', 'tinso-gold', 'podium-gold', 'podium-silver', 'japan-neon', 'godsave', 'thunderhead', 'aurora', 'last-train', 'lighthouse', 'nebula', 'glitch', 'clover', 'storm-bolt', 'ember', 'frost', 'night-line', 'deep-reef', 'big-swell', 'first-snow', 'magma-core', 'prism', 'starfall'],

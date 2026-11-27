@@ -43,7 +43,6 @@ The service reads `PORT` from Render automatically and listens on `0.0.0.0`.
 | `RS_WAV_DIR` | `./wav` | Root folder served by `GET /sfx/*`. |
 | `RS_SITE` | `./site` | Optional static copy of the frontend (not present in this repo). |
 | `RS_COOKIE_SECURE` | follows `RS_CROSS_SITE` | Force `Secure` on the session cookie. |
-| `RS_BOT_FILL_MS` | `8000` | Delay before an unfilled queue gets a bot. |
 
 ### Persistence
 
@@ -57,9 +56,10 @@ not. For durable data use a plan with disks, mount one (e.g. `/var/data`) and se
 
 - `GET /healthz` — liveness probe.
 - `POST /api/auth/register`, `/api/auth/login`, `/api/auth/logout` — HttpOnly session cookie `rs_session`.
-- `GET /api/me`, `/api/profile`, `/api/config`, `/api/online`, `/api/season`.
+- `GET /api/me`, `/api/profile`, `/api/config`, `/api/season`.
+- `GET /api/online` — the players with an open lobby socket right now (`players`, `list`: id, name, rating, rank); bots never connect, so an empty lobby is `0`.
 - `GET /api/ws-ticket` — 60 s ticket for the direct Render WebSocket.
-- `POST /api/queue`, `GET /api/queue`, `DELETE /api/queue` — ranked queue (bot fallback).
+- `POST /api/queue`, `GET /api/queue`, `DELETE /api/queue` — ranked queue (real players only; no bot fallback, an unfilled queue waits).
 - `POST /api/matches/:id/ready|claim|finish|forfeit|mode-vote|telemetry|chat`.
 - `GET|POST /api/custom*`, `/api/friends*`, `/api/challenges*`, `/api/trades*`.
 - `GET /api/ghosts`, `GET /api/shared-replays/:code`, `POST /api/matches/:id/replay-share`.

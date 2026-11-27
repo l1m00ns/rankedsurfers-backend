@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import {
-  BOT_FILL_MS, BUILD, CLIENT, CONFIG, LEADERBOARD, ONLINE_SNAPSHOT, PLACEMENTS,
+  BUILD, CLIENT, CONFIG, LEADERBOARD, PLACEMENTS,
   RELEASE, SESSION_COOKIE, SESSION_MS, SHOP, SUPPORT, SUPPORT_LEADERBOARD, SEASON,
   BOT_NAMES, BEST_RATING, COSMETIC_NAMES, ITEMS,
 } from './config.mjs';
@@ -47,6 +47,17 @@ export class App {
   meView(user) { const p = publicUser(user); p.position = this.positionOf(user); return p; }
   leaderboardRows() {
     return this.store.allRanked().map((u, i) => ({ ...publicUser(u), position: i + 1, rank: rankFor(Math.max(Number(u.rating) || 0, BEST_RATING)) }));
+  }
+  // Who is really connected right now: one entry per account with an open lobby socket. No snapshots, no bots.
+  onlinePlayers() {
+    const list = [];
+    for (const id of this.hub.lobby.keys()) {
+      const u = this.store.userById(id);
+      if (!u || u.is_bot) continue;
+      const p = publicUser(u);
+      list.push({ id: p.id, name: p.name, rating: p.rating, rank: p.rank });
+    }
+    return list.sort((a, b) => (b.rating - a.rating) || a.name.localeCompare(b.name));
   }
 
   activeMatch(userId) {
@@ -182,7 +193,8 @@ export class App {
       });
     }
     if (p === '/api/online') {
-      return json(res, 200, { players: Math.max(1, Number(ONLINE_SNAPSHOT.players) || 1, this.hub.lobby.size), updatedAt: now() });
+      const list = this.onlinePlayers();
+      return json(res, 200, { players: list.length, list, updatedAt: now() });
     }
     if (p === '/api/season') return json(res, 200, { ...SEASON, serverNow: now(), starting: false });
     if (p === '/api/client-signals') { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
@@ -578,22 +590,15 @@ export class App {
     const cd = this.cooldowns.get(user.id) || 0;
     if (cd > now()) throw Object.assign(new Error('Queue cooldown. Try again in a moment.'), { status: 429, code: 'COOLDOWN' });
     const mode = ['normal', 'blitz', 'any', 'coins'].includes(modeRaw) ? modeRaw : 'normal';
-    const entry = { userId: user.id, mode, since: now(), rating: user.rating, botTimer: null };
+    const entry = { userId: user.id, mode, since: now(), rating: user.rating };
     this.queue.set(user.id, entry);
     const match = this.pairQueue(entry);
     if (match) return { queued: false, mode, match: this.matches.view(match.id, user.id), waiting: 0, cooldownUntil: 0 };
-    entry.botTimer = setTimeout(() => {
-      if (!this.queue.has(user.id)) return;
-      this.queue.delete(user.id);
-      this.startBot(user, mode).catch(() => {});
-    }, BOT_FILL_MS);
-    entry.botTimer.unref?.();
+    // Real players only: an unfilled queue waits (the lobby says nobody is online) instead of quietly creating a bot.
     return { queued: true, mode, waiting: this.queue.size, since: entry.since, cooldownUntil: 0, oneQueue: this.queue.size <= 1 };
   }
 
   queueLeave(user) {
-    const e = this.queue.get(user.id);
-    if (e?.botTimer) clearTimeout(e.botTimer);
     this.queue.delete(user.id);
     return { queued: false, mode: null, match: null, waiting: this.queue.size, cooldownUntil: 0 };
   }
@@ -606,12 +611,9 @@ export class App {
       const modeOk = entry.mode === 'any' || e.mode === 'any' || entry.mode === e.mode;
       return modeOk && Math.abs((e.rating || BEST_RATING) - (entry.rating || BEST_RATING)) <= band;
     });
-    if (!compatible) return null;   // no random stomp: wait for the band to widen, or the bot fills in
+    if (!compatible) return null;   // no random stomp and no bot fill: wait for the band to widen and a real player to queue
     const mode = entry.mode === 'any' ? (compatible.mode === 'any' ? 'normal' : compatible.mode) : entry.mode;
-    for (const e of [entry, compatible]) {
-      if (e.botTimer) clearTimeout(e.botTimer);
-      this.queue.delete(e.userId);
-    }
+    for (const e of [entry, compatible]) this.queue.delete(e.userId);
     return this.matches.create({
       players: [entry.userId, compatible.userId], kind: 'ranked', mode: mode === 'coins' ? 'coins' : 'ranked',
       winsRequired: 3, blitz: mode === 'blitz', modeHow: mode === 'coins' ? 'coins' : null,
