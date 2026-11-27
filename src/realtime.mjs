@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { SESSION_COOKIE } from './config.mjs';
-import { cookieValue } from './security.mjs';
+import { cookieValue, readWsTicket } from './security.mjs';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME = 6 * 1024 * 1024;
@@ -40,8 +40,13 @@ export class RealtimeHub {
     server.on('upgrade', (req, socket) => this.upgrade(req, socket));
   }
 
-  sessionUser(req) {
-    return this.store.sessionUser(cookieValue(req, SESSION_COOKIE));
+  sessionUser(req, url) {
+    const byCookie = this.store.sessionUser(cookieValue(req, SESSION_COOKIE));
+    if (byCookie) return byCookie;
+    // Cross-origin socket (Vercel page -> Render): the page sends a 60 s ticket
+    // from /api/ws-ticket because the session cookie is first-party to Vercel.
+    const id = readWsTicket(url?.searchParams?.get('ticket'));
+    return id ? this.store.userById(id) : null;
   }
 
   upgrade(req, socket) {
@@ -49,7 +54,7 @@ export class RealtimeHub {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
       const key = req.headers['sec-websocket-key'];
       if (!key) return this.reject(socket, 400, 'Bad WebSocket request');
-      const user = this.sessionUser(req);
+      const user = this.sessionUser(req, url);
       if (!user) return this.reject(socket, 401, 'Sign in first');
       let kind = null, matchId = null;
       if (url.pathname === '/ws') kind = 'lobby';

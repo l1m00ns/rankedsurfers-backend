@@ -5,7 +5,7 @@ import {
   BOT_NAMES, BEST_RATING, COSMETIC_NAMES, ITEMS,
 } from './config.mjs';
 import {
-  body, checkPassword, cookieValue, hashPassword,   inventoryOf, json, lookOf, newToken, profileOf, publicUser, rankFor, sanitizeName, sessionCookie, validName,
+  body, checkPassword, cookieValue, hashPassword,   inventoryOf, json, lookOf, newSessionToken, newToken, profileOf, publicUser, rankFor, sanitizeName, sessionCookie, validName, wsTicket,
 } from './security.mjs';
 import { buildMatchView } from './views.mjs';
 import { MatchService } from './match-service.mjs';
@@ -214,7 +214,7 @@ export class App {
       let u;
       try { u = this.store.createUser({ name, password: String(b.password) }); }
       catch { return json(res, 409, { error: 'That name is taken.' }); }
-      const token = newToken();
+      const token = newSessionToken(u);
       this.store.createSession(token, u.id, now() + SESSION_MS);
       return json(res, 200, { ok: true, user: publicUser(u) }, { 'Set-Cookie': sessionCookie(token) });
     }
@@ -222,13 +222,17 @@ export class App {
       const b = await body(req);
       const u = this.store.userByName(sanitizeName(b.name));
       if (!u || !checkPassword(String(b.password || ''), u)) return json(res, 401, { error: 'Wrong name or password.' });
-      const token = newToken();
+      const token = newSessionToken(u);
       this.store.createSession(token, u.id, now() + SESSION_MS);
       return json(res, 200, { ok: true, user: publicUser(u) }, { 'Set-Cookie': sessionCookie(token) });
     }
     if (p === '/api/auth/logout') {
       const token = cookieValue(req, SESSION_COOKIE);
-      if (token) this.store.deleteSession(token);
+      if (token) {
+        const current = this.store.sessionUser(token);
+        this.store.deleteSession(token);
+        if (current) this.store.deleteSessionsFor(current.id);
+      }
       return json(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
     }
 
@@ -239,6 +243,7 @@ export class App {
 
     // ---- me / profile ------------------------------------------------------
     if (p === '/api/me') return json(res, 200, this.meView(user));
+    if (p === '/api/ws-ticket' && method === 'GET') return json(res, 200, wsTicket(user.id));
     if (p === '/api/voice/credentials' && method === 'POST') {
       return json(res, 200, { iceServers: [], local: true, expiresAt: now() + 60 * 60_000, refreshAt: now() + 50 * 60_000 });
     }
@@ -296,7 +301,10 @@ export class App {
       const b = await body(req);
       if (String(b.password || '').length < 8) return json(res, 400, { error: 'Use at least 8 characters.' });
       this.store.setPassword(user.id, String(b.password));
-      return json(res, 200, { ok: true });
+      const fresh = this.store.userById(user.id);
+      const token = newSessionToken(fresh);
+      this.store.createSession(token, fresh.id, now() + SESSION_MS);
+      return json(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token) });
     }
     if (p === '/api/account/delete' && method === 'POST') return json(res, 200, { ok: true });
 

@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DB_FILE, DATA, PLACEMENTS, BEST_RATING } from './config.mjs';
-import { hashPassword, newId, newSalt, readJson } from './security.mjs';
+import { checkPassword, hashPassword, newId, newSalt, readJson, readSessionToken, validSessionToken } from './security.mjs';
+
+const DEMO_SALT = 'reverse-surfers-demo-v1';
 
 const MATCH_COLUMNS = [
   'id', 'series_id', 'kind', 'status', 'mode', 'blitz', 'wins_required', 'seed', 'round_number',
@@ -29,7 +31,8 @@ export class Store {
         equipped TEXT NOT NULL DEFAULT 'cape', aura TEXT NOT NULL DEFAULT 'none', head TEXT NOT NULL DEFAULT 'none',
         trail TEXT NOT NULL DEFAULT 'none', best_distance REAL NOT NULL DEFAULT 0, total_distance REAL NOT NULL DEFAULT 0,
         role TEXT NOT NULL DEFAULT 'player', is_creator INTEGER NOT NULL DEFAULT 0, is_moderator INTEGER NOT NULL DEFAULT 0,
-        is_bot INTEGER NOT NULL DEFAULT 0, coins INTEGER NOT NULL DEFAULT 999999, created_at INTEGER NOT NULL
+        is_bot INTEGER NOT NULL DEFAULT 0, coins INTEGER NOT NULL DEFAULT 999999, created_at INTEGER NOT NULL,
+        session_version INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS matches (
@@ -82,13 +85,14 @@ export class Store {
     `);
     try { this.db.exec('ALTER TABLE matches ADD COLUMN share_code TEXT'); } catch { /* already there */ }
     try { this.db.exec('ALTER TABLE users ADD COLUMN coins INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
+    try { this.db.exec('ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
     this.migrate();
     this.promoteAll();
   }
 
   migrate() {
     const count = this.db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
-    if (count > 0) return;
+    if (count > 0) { this.normalizeDemo(); return; }
     const old = readJson(path.join(DATA, 'accounts.json'), { users: {} });
     const users = Object.values(old.users || {});
     const insert = this.db.prepare(`INSERT OR IGNORE INTO users
@@ -100,11 +104,24 @@ export class Store {
         u.aura || 'none', u.head || 'none', u.trail || 'none', u.createdAt || now());
     }
     if (!users.length) {
-      const salt = newSalt();
+      const salt = DEMO_SALT;
       this.db.prepare(`INSERT INTO users (id,name,salt,hash,rating,placements,created_at)
         VALUES (?,?,?,?,800,?,?)`).run('local-surfer', 'Surfer', salt, hashPassword('surfer1234', salt), PLACEMENTS, now());
     }
     console.log('Seeded local account: Surfer / surfer1234');
+    this.normalizeDemo();
+  }
+
+  // The demo account is the one that must survive a Render restart. Its salt
+  // used to be random, so a lost database recreated it with a different hash
+  // and every cookie signed with the old hash stopped working. If the password
+  // is still the default, pin the salt once; a custom password is left alone.
+  normalizeDemo() {
+    const demo = this.userByName('Surfer');
+    if (!demo || demo.id !== 'local-surfer' || demo.salt === DEMO_SALT) return;
+    if (!checkPassword('surfer1234', demo)) return;
+    this.db.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?')
+      .run(DEMO_SALT, hashPassword('surfer1234', DEMO_SALT), demo.id);
   }
 
   close() { try { this.db.close(); } catch {} }
@@ -136,7 +153,9 @@ export class Store {
   }
   setPassword(id, password) {
     const salt = newSalt();
-    this.db.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hashPassword(password, salt), id);
+    this.db.prepare('UPDATE users SET salt = ?, hash = ?, session_version = session_version + 1 WHERE id = ?')
+      .run(salt, hashPassword(password, salt), id);
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   }
   createSession(token, userId, expiresAt) {
     this.db.prepare('INSERT INTO sessions (token,user_id,expires_at,created_at) VALUES (?,?,?,?)').run(token, userId, expiresAt, now());
@@ -144,10 +163,17 @@ export class Store {
   sessionUser(token) {
     if (!token) return null;
     const row = this.db.prepare('SELECT user_id, expires_at FROM sessions WHERE token = ?').get(token);
-    if (!row || row.expires_at < now()) return null;
-    return this.userById(row.user_id);
+    if (row && row.expires_at >= now()) return this.userById(row.user_id);
+    const parsed = readSessionToken(token);
+    if (!parsed || parsed.exp < now()) return null;
+    const user = this.userById(parsed.userId);
+    return user && validSessionToken(token, user) ? user : null;
   }
   deleteSession(token) { this.db.prepare('DELETE FROM sessions WHERE token = ?').run(token); }
+  deleteSessionsFor(userId) {
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    this.db.prepare('UPDATE users SET session_version = session_version + 1 WHERE id = ?').run(userId);
+  }
   promoteAll() {
     this.db.prepare('UPDATE users SET rating = ?, placements = ?, coins = MAX(coins, 999999) WHERE is_bot = 0').run(BEST_RATING, PLACEMENTS);
   }

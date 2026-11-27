@@ -6,11 +6,72 @@ export function newId(prefix = '') {
   return prefix + crypto.randomUUID();
 }
 export function newToken() { return crypto.randomBytes(32).toString('hex'); }
+
+// Stateless sessions: the cookie carries userId, expiry and a version, signed
+// with the account's own password hash. The SQLite row still exists while the
+// process lives (logout can revoke it), but a Render restart that loses the
+// database no longer signs everyone out: the seeded account is recreated with
+// the same id and a deterministic salt, so the same cookie verifies again.
+export function newSessionToken(user, ttl = SESSION_MS) {
+  const exp = Date.now() + Math.max(60_000, Number(ttl) || SESSION_MS);
+  const payload = `${user.id}.${exp}.${Number(user.session_version) || 0}`;
+  const sig = crypto.createHmac('sha256', String(user.hash || '')).update(payload).digest('base64url');
+  return `${Buffer.from(payload).toString('base64url')}.${sig}`;
+}
+export function readSessionToken(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) return null;
+  let payload;
+  try { payload = Buffer.from(parts[0], 'base64url').toString('utf8'); } catch { return null; }
+  const fields = payload.split('.');
+  if (fields.length < 3) return null;
+  const version = Number(fields.pop());
+  const exp = Number(fields.pop());
+  const userId = fields.join('.');
+  if (!userId || !Number.isFinite(exp) || !Number.isFinite(version)) return null;
+  return { userId, exp, version, sig: parts[1], payload };
+}
+export function validSessionToken(token, user) {
+  const parsed = readSessionToken(token);
+  if (!parsed || !user || parsed.userId !== user.id || parsed.exp < Date.now()) return false;
+  if (parsed.version !== (Number(user.session_version) || 0)) return false;
+  const got = Buffer.from(parsed.sig);
+  const want = Buffer.from(crypto.createHmac('sha256', String(user.hash || '')).update(parsed.payload).digest('base64url'));
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
 export function newSalt() { return crypto.randomBytes(16).toString('hex'); }
 export function hashPassword(password, salt) { return crypto.scryptSync(String(password), salt, 64).toString('hex'); }
 export function checkPassword(password, user) {
   try { return crypto.timingSafeEqual(Buffer.from(hashPassword(password, user.salt), 'hex'), Buffer.from(user.hash, 'hex')); }
   catch { return false; }
+}
+
+// A short-lived ticket for the WebSocket handshake. The page is on Vercel and
+// the socket on Render, so the browser cannot send an HttpOnly SameSite=Lax
+// cookie there. The page asks the same-origin /api/ws-ticket (proxied by
+// Vercel) and puts the ticket in the socket URL; it expires in 60 seconds.
+const WS_SECRET = process.env.RS_SECRET || crypto.randomBytes(32).toString('hex');
+const WS_TTL_MS = 60_000;
+function signWs(payload) { return crypto.createHmac('sha256', WS_SECRET).update(payload).digest('base64url'); }
+export function wsTicket(userId, ttl = WS_TTL_MS) {
+  const exp = Date.now() + Math.max(5_000, Number(ttl) || WS_TTL_MS);
+  const payload = `${userId}.${exp}`;
+  return { ticket: `${Buffer.from(payload).toString('base64url')}.${signWs(payload)}`, exp };
+}
+export function readWsTicket(ticket) {
+  const parts = String(ticket || '').split('.');
+  if (parts.length !== 2) return null;
+  let payload;
+  try { payload = Buffer.from(parts[0], 'base64url').toString('utf8'); } catch { return null; }
+  const at = payload.lastIndexOf('.');
+  if (at < 1) return null;
+  const userId = payload.slice(0, at);
+  const exp = Number(payload.slice(at + 1));
+  if (!userId || !Number.isFinite(exp) || exp < Date.now()) return null;
+  const got = Buffer.from(parts[1]);
+  const want = Buffer.from(signWs(payload));
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  return userId;
 }
 export function cookieValue(req, name) {
   const raw = req.headers.cookie || '';
