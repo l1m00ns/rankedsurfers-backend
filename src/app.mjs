@@ -74,6 +74,7 @@ export class App {
 
   onClose(conn) {
     if (conn?.kind !== 'lobby') return;
+    this.queueLeave(conn.user);   // a closed tab must not leave a ghost place in the real-player queue
     for (const [matchId, room] of this.voiceRooms) {
       const entry = room.get(conn.user.id);
       if (!entry) continue;
