@@ -34,9 +34,10 @@ The service reads `PORT` from Render automatically and listens on `0.0.0.0`.
 | --- | --- | --- |
 | `PORT` | `8123` | HTTP port (Render sets it). |
 | `HOST` | `0.0.0.0` | Bind address. |
-| `RS_CROSS_SITE` | off | `1` for Vercel: session cookie becomes `SameSite=None; Secure` and CORS credentials are allowed. |
+| `RS_CROSS_SITE` | off | Only for a direct cross-origin API client: the cookie becomes `SameSite=None; Secure`. The Vercel deployment proxies `/api`, so it leaves this off. |
 | `RS_ALLOWED_ORIGINS` | `*` | Comma-separated allowlist (`https://game.example.com,*.vercel.app`). `*` reflects any origin, which keeps Vercel previews working. |
 | `RS_PUBLIC_ORIGIN` | empty | Frontend URL, shown on `GET /`. |
+| `RS_SECRET` | random per process | Signs the 60 s WebSocket tickets. Set the same value on every instance if you scale past one. |
 | `RS_DATA_DIR` | `./.local-data` | Folder for the SQLite file. Point it at a mounted disk for persistence. |
 | `RS_DB` | `$RS_DATA_DIR/reverse-surfers.sqlite` | Exact database path. |
 | `RS_WAV_DIR` | `./wav` | Root folder served by `GET /sfx/*`. |
@@ -47,7 +48,9 @@ The service reads `PORT` from Render automatically and listens on `0.0.0.0`.
 ### Persistence
 
 Free Render web services have an ephemeral disk: accounts, matches and replays reset on
-deploy/restart. For durable data use a plan with disks, mount one (e.g. `/var/data`) and set
+deploy/restart. The seeded `Surfer` account and its session survive because the demo salt is
+fixed and the session token is signed with the account; custom accounts and match history do
+not. For durable data use a plan with disks, mount one (e.g. `/var/data`) and set
 `RS_DATA_DIR=/var/data`. The commented block in `render.yaml` shows the exact configuration.
 
 ## API surface
@@ -55,20 +58,23 @@ deploy/restart. For durable data use a plan with disks, mount one (e.g. `/var/da
 - `GET /healthz` — liveness probe.
 - `POST /api/auth/register`, `/api/auth/login`, `/api/auth/logout` — HttpOnly session cookie `rs_session`.
 - `GET /api/me`, `/api/profile`, `/api/config`, `/api/online`, `/api/season`.
+- `GET /api/ws-ticket` — 60 s ticket for the direct Render WebSocket.
 - `POST /api/queue`, `GET /api/queue`, `DELETE /api/queue` — ranked queue (bot fallback).
 - `POST /api/matches/:id/ready|claim|finish|forfeit|mode-vote|telemetry|chat`.
 - `GET|POST /api/custom*`, `/api/friends*`, `/api/challenges*`, `/api/trades*`.
 - `GET /api/ghosts`, `GET /api/shared-replays/:code`, `POST /api/matches/:id/replay-share`.
 - `POST /api/cheats` and `GET /api/cheats/state` — local cheat menu actions.
 - `GET /sfx/*.wav` — 187-file SFX library with `Range` support.
-- `GET /ws` — lobby socket; `GET /match-ws/:id` — room socket (RFC 6455, cookie-authenticated).
+- `GET /ws` — lobby socket; `GET /match-ws/:id` — room socket (RFC 6455, cookie or `?ticket=` authenticated).
 
 Protocol identifiers used by the Unity build are unchanged: `storm-20261117`,
 `rs-20261117`, header `X-Ranked-Release`, cookie `rs_session`.
 
 ## Split-origin behaviour
 
-With `RS_CROSS_SITE=1`:
+The deployed frontend proxies `/api/*` through Vercel, so the browser sees same-origin
+requests; the session cookie is `SameSite=Lax`, HttpOnly and first-party. `RS_CROSS_SITE=1`
+is only needed for a direct cross-origin client.
 
 - `OPTIONS` preflights answer `204` with `Access-Control-Allow-Origin` echoed,
   `Access-Control-Allow-Credentials: true`, and the `X-Ranked-Release` / `X-Ranked-Shop`
@@ -76,10 +82,8 @@ With `RS_CROSS_SITE=1`:
 - Every API, `/sfx` and `/healthz` response carries
   `Cross-Origin-Resource-Policy: cross-origin` so the Unity page can keep
   `Cross-Origin-Embedder-Policy: require-corp`.
-- The session cookie is `SameSite=None; Secure`. Browsers that block third-party cookies
-  (Safari ITP, Firefox strict) require both apps on the same registrable domain, e.g.
-  `game.example.com` (Vercel) + `api.example.com` (Render); the cookie is then first-party
-  and everything works unchanged.
+- WebSockets are opened directly on Render (Vercel does not relay `Upgrade`); the page
+  gets a 60 s ticket from `GET /api/ws-ticket` and appends `?ticket=...`.
 
 ## Local run
 
