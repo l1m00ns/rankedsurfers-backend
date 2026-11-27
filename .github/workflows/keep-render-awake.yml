@@ -26,14 +26,15 @@ jobs:
           HEALTH_URL: https://rankedsurfers-backend.onrender.com/healthz
         run: |
           for attempt in 1 2 3; do
+            rm -f /tmp/health.json
             code=$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 60 "$HEALTH_URL" || true)
+            body=$(cat /tmp/health.json 2>/dev/null || true)
             echo "attempt $attempt: HTTP $code"
-            cat /tmp/health.json 2>/dev/null || true
-            echo
-            if [ "$code" = "200" ]; then
+            printf '%s\n' "$body"
+            if [ "$code" = "200" ] && printf '%s' "$body" | grep -q '"ok"[[:space:]]*:[[:space:]]*true'; then
               exit 0
             fi
             sleep 10
           done
-          echo "Render did not answer 200 after three attempts." >&2
+          echo "Render did not answer HTTP 200 with ok:true after three attempts." >&2
           exit 1

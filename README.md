@@ -89,8 +89,9 @@ is only needed for a direct cross-origin client.
 
 Render free web services spin down after 15 minutes without traffic, and the next request
 pays a 30–60 s cold start. `.github/workflows/keep-render-awake.yml` runs every 5 minutes
-(GitHub's minimum schedule) and calls `GET /healthz`; it is independent of the frontend and
-needs no secret. Trigger it once from **Actions → Keep Render awake → Run workflow** after
+(GitHub's minimum schedule) and calls `GET /healthz`, accepting only an HTTP 200 whose JSON
+contains `"ok":true`; it is independent of the frontend and needs no secret. Trigger it once
+from **Actions → Keep Render awake → Run workflow** after
 the first push to `main`, so the schedule is registered immediately.
 
 Scheduled workflows run only on the default branch, can be delayed a few minutes under
